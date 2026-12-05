@@ -1,0 +1,157 @@
+# LLM Hub — Android APK (personal, non-commercial use only)
+#
+# DRAFT ONLY — NOT pushed to GitHub, NOT run.
+# Repo: Gustavojv065/LLM-Hub @ 87601540babd83180009a05f9c24d90b16db05d3
+# Licence: PolyForm Noncommercial 1.0.0 — personal use only.
+# No selling, no token paywall, no store distribution.
+#
+# Verified against the repo via GitHub read API (2026-12-05):
+# - android/app/build.gradle.kts: applicationId com.llmhub.llmhub,
+#   versionName 4.8.0 / versionCode 197, compileSdk 37, targetSdk 37,
+#   minSdk 27, ndkVersion 29.0.13113456, cmake 3.31.6, arm64-v8a only,
+#   release: R8 minify on, signingConfig = debug (no keystore needed).
+# - android/gradle/libs.versions.toml: AGP 9.5.3, Kotlin 2.5.0, KSP 2.3.15.
+# - android/gradle/wrapper/gradle-wrapper.properties: Gradle 9.8.0.
+# - android/settings.gradle.kts: includes :app and :sdcpp.
+# - android/app/src/main/cpp/CMakeLists.txt exists; it builds vendored
+#   llama.cpp (b12973) + whisper.cpp (v1.9.6) and needs the NDK glslc.
+# - android/sdcpp/src/main/cpp/CMakeLists.txt exists; it builds
+#   stable-diffusion.cpp on the vendored llama.cpp ggml.
+# - android/gradlew exists.
+# - No Android workflow exists in the repo; the only workflow is
+#   .github/workflows/desktop-windows.yml (windows-latest, timeout 300,
+#   actions/checkout@v7, actions/upload-artifact@v7, SignPath signing
+#   for Windows installers only — NOT used here).
+#
+# JDK (confirmed from official sources, not guessed):
+# - AGP 9.5 compatibility table (developer.android.com/build/releases/gradle-plugin):
+#   Gradle min 9.6.0, SDK Build Tools 36.0.0, JDK 17 (min and default),
+#   max API level 37. Project uses Gradle 9.8.0, which satisfies >= 9.6.0.
+# - Gradle compatibility matrix (docs.gradle.org/current/userguide/compatibility.html):
+#   a JVM between 17 and 27 is required to run Gradle; Java 27 support
+#   starts at Gradle 9.8.0. JDK 17 is the safe, AGP-default choice.
+#   (The old local toolchain's JDK 17 was therefore correct; what did not
+#   match was SDK 36 / NDK r28 — this workflow installs SDK 37, NDK 29.)
+
+name: Android APK (personal use only)
+
+on:
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    # TODO: 360 is the GitHub maximum. Do NOT lower it before the first
+    # run: a cold native build (llama.cpp with GGML_CPU_ALL_VARIANTS +
+    # Vulkan + stable-diffusion.cpp) is heavy and its real duration is
+    # unknown. See BUILD_PLAN.md for the estimate.
+    timeout-minutes: 360
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          # TODO (submodules): there is NO .gitmodules at the repo root —
+          # llama.cpp, whisper.cpp and bigmoeonedge are vendored directories,
+          # not submodules. The only .gitmodules files are nested:
+          #   llama.cpp/.gitmodules (empty file)
+          #   android/stable-diffusion.cpp/.gitmodules
+          #     (ggml, sdcpp-webui, libwebp, libwebm)
+          # The Android build does NOT need those nested submodules:
+          # sdcpp uses the vendored llama.cpp ggml (SD_USE_UPSTREAM_GGML=ON)
+          # and SD_WEBP/SD_WEBM are OFF, examples are OFF. Recursive
+          # checkout is kept as the safe default, but if it fails or is
+          # slow on the first run, dropping `submodules` to false is
+          # expected to be safe for this build — verify from the log.
+          submodules: recursive
+          fetch-depth: 1
+
+      - name: Verify key paths exist (fail fast)
+        run: |
+          set -e
+          test -f android/gradlew
+          test -f android/app/src/main/cpp/CMakeLists.txt
+          test -f android/sdcpp/src/main/cpp/CMakeLists.txt
+          test -f llama.cpp/LLMHUB_VERSION.md
+          test -f whisper.cpp/LLMHUB_VERSION.md
+          test -f android/stable-diffusion.cpp/CMakeLists.txt
+          # The app CMake reads the voice source from the iOS tree; the
+          # folder name carries the llama.cpp version (b12973). If llama.cpp
+          # is bumped without renaming this folder, the build fails here
+          # with a clear error instead of deep inside CMake.
+          test -d ios/LLMHub/LocalPackages/llama-b12973/Sources/LLMHubVoice
+          test -f android/app/src/main/cpp/vulkan-headers/vulkan/vulkan.h
+          echo "key paths OK"
+          # TODO (prebuilt libs): binary files cannot be verified through
+          # the GitHub read API, so the Snapdragon prebuilt libraries in
+          # android/app/src/main/jniLibs/arm64-v8a and the Hexagon skels in
+          # android/app/src/main/assets/llama_htp could NOT be confirmed
+          # present. This listing is non-fatal on purpose — read it in the
+          # first run's log. If those dirs are empty/missing, the Gradle
+          # build may still succeed, but the Snapdragon/OpenCL/Hexagon
+          # runtime paths may be broken on device.
+          ls -R android/app/src/main/jniLibs 2>/dev/null || echo "NOTE: no jniLibs dir listed"
+          ls android/app/src/main/assets/llama_htp 2>/dev/null | head -20 || echo "NOTE: no llama_htp assets listed"
+          df -h
+          free -h
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      # TODO (Gradle cache): gradle/actions/setup-gradle is the official
+      # caching action. If it fails on the first run, replace it with an
+      # explicit actions/cache@v4 step for ~/.gradle/caches and
+      # ~/.gradle/wrapper, keyed on
+      # android/gradle/libs.versions.toml + gradle-wrapper.properties.
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install SDK packages (platform 37, build-tools 36, NDK 29, CMake 3.31.6)
+        run: |
+          set -e
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-37" \
+            "build-tools;36.0.0" \
+            "ndk;29.0.13113456" \
+            "cmake;3.31.6" \
+            "platform-tools"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --list_installed
+
+      - name: Verify toolchain
+        run: |
+          set -e
+          java -version
+          ls "$ANDROID_HOME/ndk/29.0.13113456/shader-tools/"*/glslc
+          "$ANDROID_HOME/cmake/3.31.6/bin/cmake" --version
+          ninja --version || sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build
+          # TODO (ninja): ubuntu-latest normally ships ninja, so the
+          # install above should be a no-op. If apt is unavailable on the
+          # runner image, remove that fallback and fail with the log.
+
+      - name: Build release APK
+        working-directory: android
+        # TODO (RAM): android/gradle.properties sets -Xmx4096m for the
+        # Gradle daemon. The native build also runs parallel C++ jobs.
+        # If the runner runs out of memory, the first mitigation is
+        # --max-workers=2 on this command (slower, less RAM).
+        run: ./gradlew :app:assembleRelease --no-daemon --stacktrace --console=plain
+
+      - name: List APK
+        run: ls -lh android/app/build/outputs/apk/release/
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: llm-hub-android-4.8.0-197
+          path: android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 14
