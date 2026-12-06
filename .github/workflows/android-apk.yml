@@ -5,6 +5,17 @@
 # "tools" package no longer exists (exit 1). That action is REMOVED.
 # This version downloads the official command-line tools zip directly
 # and installs the SDK packages with sdkmanager itself.
+# v3 — 2026-12-06: run #2 failed in "Install SDK packages" with
+# "Failed to find package 'platforms;android-37'". Root cause, found
+# in sources (see BUILD_PLAN.md, section v3): there IS no package
+# "platforms;android-37". Since the Android 16 minor releases, the
+# newest platform carries a minor version, so compileSdk 37 is
+# "platforms;android-37.0" (stable channel, Android 17 stable since
+# 16 Jun 2026 — no canary/beta channel needed). Second root cause:
+# v2 used cmdline-tools 11076708 (v11.0, 2023), too old to parse the
+# current repository manifest (repository XML v4). v3 uses the current
+# download-page build 15859902 (cmdline-tools 22.0, sha1 verified
+# against Google's repository manifest in two independent sources).
 # Repo: Gustavojv065/LLM-Hub
 # Licence: PolyForm Noncommercial 1.0.0 — personal use only.
 # No selling, no token paywall, no store distribution.
@@ -125,18 +136,32 @@ jobs:
           echo "$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           mkdir -p "$ANDROID_HOME/cmdline-tools"
           cd /tmp
-          curl -fsSL -o cmdline-tools.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+          # v3: cmdline-tools 15859902 (v22.0, current download-page build).
+          # v2 used 11076708 (v11.0, 2023) — too old to parse the current
+          # repository manifest, so it could not see android-37.0 at all.
+          # sha1 verified against Google's repository2-3.xml manifest in
+          # two independent sources (see BUILD_PLAN.md, section v3).
+          curl -fsSL -o cmdline-tools.zip https://dl.google.com/android/repository/commandlinetools-linux-15859902_latest.zip
+          echo "040d3996a65543d22ec4bf73e4c37aa37a8d4af4  cmdline-tools.zip" | sha1sum -c -
           unzip -q -o cmdline-tools.zip -d "$ANDROID_HOME/cmdline-tools/tmp"
           mv "$ANDROID_HOME/cmdline-tools/tmp/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
           rm -rf "$ANDROID_HOME/cmdline-tools/tmp" cmdline-tools.zip
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --version
 
-      - name: Install SDK packages (platform 37, build-tools 36, NDK 29, CMake 3.31.6)
+      - name: Install SDK packages (platform 37.0, build-tools 36, NDK 29, CMake 3.31.6)
         run: |
           set -e
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null
+          # Diagnostic: show what platform-37 packages this sdkmanager can
+          # actually see, so a repeat of the run #2 failure is visible here
+          # instead of deep inside the install below.
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --list | grep -i "android-37" || echo "NOTE: no android-37 package listed"
+          # v3: the platform package is "platforms;android-37.0", NOT
+          # "platforms;android-37" (which does not exist — run #2 failed
+          # on exactly that). build-tools stays 36.0.0, the AGP 9.5
+          # default and what the repo's other SDK references use.
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
-            "platforms;android-37" \
+            "platforms;android-37.0" \
             "build-tools;36.0.0" \
             "ndk;29.0.13113456" \
             "cmake;3.31.6" \
