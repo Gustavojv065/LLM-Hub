@@ -1,7 +1,11 @@
 # LLM Hub — Android APK (personal, non-commercial use only)
 #
-# DRAFT ONLY — NOT pushed to GitHub, NOT run.
-# Repo: Gustavojv065/LLM-Hub @ 87601540babd83180009a05f9c24d90b16db05d3
+# v2 — 2026-12-05: run #1 failed in "Set up Android SDK" because
+# android-actions/setup-android@v3 runs `sdkmanager tools`, and the
+# "tools" package no longer exists (exit 1). That action is REMOVED.
+# This version downloads the official command-line tools zip directly
+# and installs the SDK packages with sdkmanager itself.
+# Repo: Gustavojv065/LLM-Hub
 # Licence: PolyForm Noncommercial 1.0.0 — personal use only.
 # No selling, no token paywall, no store distribution.
 #
@@ -111,8 +115,21 @@ jobs:
       - name: Set up Gradle cache
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Set up Android SDK (manual cmdline-tools, no setup-android action)
+        run: |
+          set -e
+          export ANDROID_HOME="$HOME/Android/Sdk"
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          mkdir -p "$ANDROID_HOME/cmdline-tools"
+          cd /tmp
+          curl -fsSL -o cmdline-tools.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+          unzip -q -o cmdline-tools.zip -d "$ANDROID_HOME/cmdline-tools/tmp"
+          mv "$ANDROID_HOME/cmdline-tools/tmp/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
+          rm -rf "$ANDROID_HOME/cmdline-tools/tmp" cmdline-tools.zip
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --version
 
       - name: Install SDK packages (platform 37, build-tools 36, NDK 29, CMake 3.31.6)
         run: |
